@@ -1,0 +1,63 @@
+// models/Department.js
+const mongoose = require('mongoose');
+
+const departmentSchema = new mongoose.Schema({
+  name: {
+    type: String,
+    required: true,
+    trim: true,
+    unique: true
+  },
+  description: {
+    type: String,
+    default: ""
+  },
+  icon: {
+    type: String,
+    default: "📦"
+  },
+  color: {
+    type: String,
+    default: "#2563eb"
+  },
+  isActive: {
+    type: Boolean,
+    default: true
+  },
+  createdAt: {
+    type: Date,
+    default: Date.now
+  },
+  updatedAt: {
+    type: Date,
+    default: Date.now
+  }
+});
+
+// Update the updatedAt field before saving
+departmentSchema.pre('save', function(next) {
+  this.updatedAt = Date.now();
+  next();
+});
+
+// Indexes for better query performance
+departmentSchema.index({ name: 1 });
+departmentSchema.index({ isActive: 1 });
+departmentSchema.index({ createdAt: -1 });
+
+// Static method to find active departments
+departmentSchema.statics.findActive = function() {
+  return this.find({ isActive: true }).sort({ name: 1 });
+};
+
+// Transform to JSON
+departmentSchema.set('toJSON', {
+  transform: function(doc, ret) {
+    ret.id = ret._id;
+    delete ret._id;
+    delete ret.__v;
+    return ret;
+  }
+});
+
+module.exports = mongoose.model('Department', departmentSchema);
