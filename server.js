@@ -5,34 +5,24 @@ require('events').EventEmitter.defaultMaxListeners = 20;
 process.setMaxListeners(20);
 
 const express = require('express');
+const http = require('http');
+const WebSocket = require('ws');
 const mongoose = require('mongoose');
-
-
-const app = express();
-
-// Middleware
-
-app.use(express.json());
 const cors = require('cors');
 
-// Middleware CORS plus permissif
-app.use(cors({
-  origin: ['http://localhost:8081', 'http://192.168.0.178:8081', 'exp://192.168.0.178:8081'],
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocket.Server({ server });
 
-// Ou encore plus simple pour le développement :
+// Middleware
 app.use(cors());
+app.use(express.json());
 
 // MongoDB Connection
 const MONGODB_URI = process.env.MONGODB_URI;
 
 if (!MONGODB_URI) {
   console.error('❌ MONGODB_URI environment variable is required');
-  console.log('💡 Please create a .env file with:');
-  console.log('   MONGODB_URI="mongodb+srv://username:password@cluster.xxx.mongodb.net/stock_inventory?retryWrites=true&w=majority&appName=Cluster0"');
   process.exit(1);
 }
 
@@ -55,28 +45,10 @@ mongoose.connect(MONGODB_URI, connectionOptions)
   })
   .catch((error) => {
     console.error('❌ MongoDB connection error:', error.message);
-    console.log('\n🔧 Please check:');
-    console.log('1. Your Atlas connection string');
-    console.log('2. IP whitelisted in Atlas');
-    console.log('3. Database user credentials');
-    console.log('4. Network connectivity');
     process.exit(1);
   });
 
-// Handle connection events
-mongoose.connection.on('connected', () => {
-  console.log('🔗 MongoDB event: connected');
-});
-
-mongoose.connection.on('error', (err) => {
-  console.error('❌ MongoDB event: error -', err.message);
-});
-
-mongoose.connection.on('disconnected', () => {
-  console.log('🔌 MongoDB event: disconnected');
-});
-
-// Import Routes
+// Import routes (models will be required inside routes)
 const categoryRoutes = require('./routes/categoryRoutes');
 const departmentRoutes = require('./routes/departmentsRoutes');
 const productRoutes = require('./routes/productRoutes');
@@ -87,7 +59,10 @@ app.use('/api/categories', categoryRoutes);
 app.use('/api/departments', departmentRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/movements', movementRoutes);
-app.use('/api/dashboard', require('./routes/dashboardRoutes')); 
+
+// WebSocket Clients Management
+const clients = new Set();
+
 // Initialize default data (models required here after connection)
 async function initializeDefaultData() {
   try {
@@ -152,6 +127,99 @@ async function initializeDefaultDepartment(Department) {
   }
 }
 
+// WebSocket Connection Handler
+wss.on('connection', (ws) => {
+  if (mongoose.connection.readyState !== 1) {
+    ws.send(JSON.stringify({
+      type: 'ERROR',
+      message: 'Database not connected'
+    }));
+    ws.close();
+    return;
+  }
+
+  console.log('🔌 New WebSocket client connected');
+  clients.add(ws);
+
+  sendInitialData(ws);
+
+  ws.on('message', async (message) => {
+    try {
+      const data = JSON.parse(message);
+      await handleWebSocketMessage(ws, data);
+    } catch (error) {
+      console.error('❌ Error parsing WebSocket message:', error);
+      sendError(ws, 'Invalid message format');
+    }
+  });
+
+  ws.on('close', () => {
+    console.log('🔌 WebSocket client disconnected');
+    clients.delete(ws);
+  });
+
+  ws.on('error', (error) => {
+    console.error('❌ WebSocket error:', error);
+    clients.delete(ws);
+  });
+});
+
+async function sendInitialData(ws) {
+  try {
+    // Require models inside function
+    const Product = require('./models/Product');
+    const Movement = require('./models/Movement');
+    const Category = require('./models/Category');
+    const Department = require('./models/Department');
+    
+    const [products, movements, categories, departments] = await Promise.all([
+      Product.find().sort({ name: 1 }),
+      Movement.find().sort({ timestamp: -1 }).limit(50),
+      Category.find({ isActive: true }),
+      Department.find({ isActive: true })
+    ]);
+
+    ws.send(JSON.stringify({
+      type: 'INITIAL_DATA',
+      data: {
+        products,
+        movements,
+        categories,
+        departments
+      }
+    }));
+  } catch (error) {
+    console.error('❌ Error sending initial data:', error);
+    sendError(ws, 'Failed to load initial data');
+  }
+}
+
+async function handleWebSocketMessage(ws, data) {
+  try {
+    switch (data.type) {
+      case 'PING':
+        ws.send(JSON.stringify({ type: 'PONG', timestamp: new Date().toISOString() }));
+        break;
+      default:
+        console.log('⚠️ Unknown message type:', data.type);
+        sendError(ws, `Unknown message type: ${data.type}`);
+    }
+  } catch (error) {
+    console.error('❌ Error handling WebSocket message:', error);
+    sendError(ws, error.message);
+  }
+}
+
+function sendError(ws, message) {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'ERROR',
+      message,
+      timestamp: new Date().toISOString()
+    }));
+  }
+}
+
 // Health check endpoint
 app.get('/health', (req, res) => {
   const dbStatus = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
@@ -159,98 +227,7 @@ app.get('/health', (req, res) => {
     status: 'OK',
     database: dbStatus,
     databaseName: mongoose.connection.name,
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-    environment: process.env.NODE_ENV || 'development'
-  });
-});
-
-// API Info endpoint
-app.get('/api', (req, res) => {
-  res.json({
-    name: 'Stock Inventory API',
-    version: '1.0.0',
-    description: 'REST API for Stock Inventory Management',
-    endpoints: {
-      categories: '/api/categories',
-      departments: '/api/departments',
-      products: '/api/products',
-      movements: '/api/movements',
-      health: '/health'
-    },
-    documentation: 'Available endpoints for frontend integration'
-  });
-});
-
-// Test endpoint for frontend development
-app.get('/api/test', (req, res) => {
-  res.json({
-    success: true,
-    message: 'API is working correctly!',
-    data: {
-      server: 'Express.js',
-      database: 'MongoDB',
-      status: 'operational',
-      timestamp: new Date().toISOString()
-    }
-  });
-});
-
-// Error handling middleware
-app.use((error, req, res, next) => {
-  console.error('❌ Unhandled Error:', error);
-  res.status(500).json({
-    success: false,
-    message: 'Internal Server Error',
-    error: process.env.NODE_ENV === 'production' ? {} : error.message
-  });
-});
-
-// 404 handler for all routes - APPROCHE SIMPLIFIÉE
-app.use((req, res, next) => {
-  if (req.path.startsWith('/api/')) {
-    // Pour les routes API non trouvées
-    return res.status(404).json({
-      success: false,
-      message: 'API endpoint not found',
-      path: req.originalUrl,
-      availableEndpoints: [
-        'GET  /api/categories',
-        'GET  /api/departments', 
-        'GET  /api/products',
-        'POST /api/products',
-        'GET  /api/movements',
-        'POST /api/movements',
-        'GET  /api/test',
-        'GET  /health'
-      ]
-    });
-  } else {
-    // Pour toutes les autres routes
-    return res.status(404).json({
-      success: false,
-      message: 'Route not found',
-      path: req.originalUrl,
-      suggestion: 'Try /api for available endpoints'
-    });
-  }
-});
-
-// Root endpoint
-app.get('/', (req, res) => {
-  res.json({
-    message: 'Stock Inventory API Server',
-    version: '1.0.0',
-    status: 'running',
-    timestamp: new Date().toISOString(),
-    endpoints: {
-      api: '/api',
-      health: '/health',
-      categories: '/api/categories',
-      departments: '/api/departments',
-      products: '/api/products',
-      movements: '/api/movements'
-    }
+    timestamp: new Date().toISOString()
   });
 });
 
@@ -259,35 +236,17 @@ mongoose.connection.once('connected', async () => {
   await initializeDefaultData();
   
   const PORT = process.env.PORT || 3001;
-  app.listen(PORT, () => {
+  server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);
     console.log('📍 Health check: http://localhost:' + PORT + '/health');
-    console.log('📍 API Info: http://localhost:' + PORT + '/api');
-    console.log('📍 Test endpoint: http://localhost:' + PORT + '/api/test');
-    console.log('\n📋 Available endpoints:');
-    console.log('   GET  /api/categories     - Get all categories');
-    console.log('   GET  /api/departments    - Get all departments');
-    console.log('   GET  /api/products       - Get all products');
-    console.log('   POST /api/products       - Create a product');
-    console.log('   GET  /api/movements      - Get all movements');
-    console.log('   POST /api/movements      - Create a movement');
-    console.log('   GET  /health            - Health check');
   });
 });
 
 // Handle graceful shutdown
 process.on('SIGINT', async () => {
   console.log('\n👋 Shutting down gracefully...');
+  clients.forEach(client => client.close());
   await mongoose.connection.close();
   console.log('✅ Server shut down gracefully');
   process.exit(0);
 });
-
-process.on('SIGTERM', async () => {
-  console.log('\n👋 SIGTERM received, shutting down gracefully...');
-  await mongoose.connection.close();
-  console.log('✅ Server shut down gracefully');
-  process.exit(0);
-});
-
-module.exports = app;
