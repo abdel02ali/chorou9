@@ -24,6 +24,7 @@ const usageHistorySchema = new mongoose.Schema({
 });
 
 const productSchema = new mongoose.Schema({
+  // ... (keep all your existing schema fields exactly as they are)
   // Custom ID field with unique index
   id: {
     type: String,
@@ -157,6 +158,134 @@ productSchema.statics.findByCriteria = function(criteria = {}) {
   return this.find(query);
 };
 
+// ============================================================================
+// NEW: SEPARATED USAGE FUNCTIONS
+// ============================================================================
+
+// 1. Simple function - just returns total usage for current month (number only)
+productSchema.methods.getCurrentMonthUsage = function() {
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+  
+  // Calculate first and last day of the month
+  const firstDay = new Date(currentYear, currentMonth - 1, 1);
+  const lastDay = new Date(currentYear, currentMonth, 0);
+  
+  // Filter usage history for current month
+  const monthlyUsage = this.usageHistory.filter(usage => {
+    const usageDate = new Date(usage.date);
+    return usageDate >= firstDay && usageDate <= lastDay;
+  });
+  
+  const totalUsed = monthlyUsage.reduce((sum, usage) => sum + usage.quantityUsed, 0);
+  
+  return totalUsed;
+};
+
+// 2. Get detailed usage stats for a specific month
+productSchema.methods.getUsageStats = function(month = null, year = null) {
+  // Use current month/year if not specified
+  const now = new Date();
+  const targetMonth = month !== null ? month : now.getMonth() + 1;
+  const targetYear = year !== null ? year : now.getFullYear();
+  
+  // Calculate first and last day of the month
+  const firstDay = new Date(targetYear, targetMonth - 1, 1);
+  const lastDay = new Date(targetYear, targetMonth, 0);
+  
+  // Filter usage history for the specified month
+  const monthlyUsage = this.usageHistory.filter(usage => {
+    const usageDate = new Date(usage.date);
+    return usageDate >= firstDay && usageDate <= lastDay;
+  });
+  
+  // Calculate statistics
+  const totalUsed = monthlyUsage.reduce((sum, usage) => sum + usage.quantityUsed, 0);
+  const daysInMonth = lastDay.getDate();
+  const averageDailyUsage = totalUsed / daysInMonth;
+  
+  return {
+    period: `${firstDay.toLocaleString('default', { month: 'long' })} ${targetYear}`,
+    month: targetMonth,
+    year: targetYear,
+    firstDay,
+    lastDay,
+    daysInMonth,
+    totalUsed,
+    averageDailyUsage,
+    usageCount: monthlyUsage.length,
+    estimatedDaysRemaining: averageDailyUsage > 0 ? Math.floor(this.quantity / averageDailyUsage) : Infinity,
+    monthlyUsage // Include the actual usage records
+  };
+};
+
+// 3. Comprehensive function for usage history screen with comparisons
+productSchema.methods.getUsageHistoryAnalytics = function(previousMonthsCount = 3) {
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+  
+  // Get current month detailed stats
+  const currentMonthStats = this.getUsageStats(currentMonth, currentYear);
+  
+  // Get previous months detailed stats
+  const previousMonths = [];
+  
+  for (let i = 1; i <= previousMonthsCount; i++) {
+    const prevDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const prevMonth = prevDate.getMonth() + 1;
+    const prevYear = prevDate.getFullYear();
+    
+    const prevMonthStats = this.getUsageStats(prevMonth, prevYear);
+    previousMonths.push(prevMonthStats);
+  }
+  
+  // Calculate comparison metrics
+  const comparisons = previousMonths.map(prevMonth => {
+    const usageChange = prevMonth.totalUsed > 0 
+      ? ((currentMonthStats.totalUsed - prevMonth.totalUsed) / prevMonth.totalUsed) * 100 
+      : currentMonthStats.totalUsed > 0 ? 100 : 0;
+    
+    return {
+      comparedTo: prevMonth.period,
+      usageChange: Math.round(usageChange * 10) / 10,
+      trend: usageChange > 10 ? 'significant_increase' : 
+             usageChange > 0 ? 'slight_increase' :
+             usageChange < -10 ? 'significant_decrease' :
+             usageChange < 0 ? 'slight_decrease' : 'stable',
+      currentMonthTotal: currentMonthStats.totalUsed,
+      comparedMonthTotal: prevMonth.totalUsed,
+      absoluteChange: currentMonthStats.totalUsed - prevMonth.totalUsed
+    };
+  });
+  
+  return {
+    currentMonth: currentMonthStats,
+    previousMonths: previousMonths,
+    comparisons: comparisons,
+    
+    // Summary for quick overview
+    summary: {
+      totalMonthsAnalyzed: previousMonthsCount + 1,
+      averageMonthlyUsage: (currentMonthStats.totalUsed + previousMonths.reduce((sum, month) => sum + month.totalUsed, 0)) / (previousMonthsCount + 1),
+      highestUsage: [currentMonthStats, ...previousMonths].reduce((max, month) => 
+        month.totalUsed > max.totalUsed ? month : max, currentMonthStats),
+      lowestUsage: [currentMonthStats, ...previousMonths].reduce((min, month) => 
+        month.totalUsed < min.totalUsed ? month : min, currentMonthStats),
+      overallTrend: comparisons.length > 0 ? comparisons[0].trend : 'insufficient_data',
+      currentStock: this.quantity,
+      estimatedMonthsRemaining: (currentMonthStats.totalUsed + previousMonths.reduce((sum, month) => sum + month.totalUsed, 0)) / (previousMonthsCount + 1) > 0 
+        ? Math.floor(this.quantity / ((currentMonthStats.totalUsed + previousMonths.reduce((sum, month) => sum + month.totalUsed, 0)) / (previousMonthsCount + 1)))
+        : Infinity
+    }
+  };
+};
+
+// ============================================================================
+// KEEP ALL YOUR EXISTING METHODS (unchanged)
+// ============================================================================
+
 // Instance method to add usage history (FOR DISTRIBUTION)
 productSchema.methods.addUsage = function(quantityUsed, movementId, departmentId, notes = '', usedBy = 'System') {
   // Validate inputs
@@ -250,24 +379,6 @@ productSchema.methods.getStockStatus = function() {
   } else {
     return 'high_stock';
   }
-};
-
-// Instance method to get usage statistics
-productSchema.methods.getUsageStats = function(days = 30) {
-  const cutoffDate = new Date();
-  cutoffDate.setDate(cutoffDate.getDate() - days);
-  
-  const recentUsage = this.usageHistory.filter(usage => usage.date >= cutoffDate);
-  const totalUsed = recentUsage.reduce((sum, usage) => sum + usage.quantityUsed, 0);
-  const averageDailyUsage = totalUsed / days;
-  
-  return {
-    period: `${days} days`,
-    totalUsed,
-    averageDailyUsage,
-    usageCount: recentUsage.length,
-    estimatedDaysRemaining: averageDailyUsage > 0 ? Math.floor(this.quantity / averageDailyUsage) : Infinity
-  };
 };
 
 // Virtual for low stock status

@@ -300,3 +300,104 @@ exports.removeProductQuantities = async (req, res) => {
     });
   }
 };
+const Product = require('../models/Product');
+
+exports.getCurrentMonthUsage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const product = await Product.findOne({ id });
+    
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'Product not found'
+      });
+    }
+    
+    const currentMonthUsage = product.getCurrentMonthUsage();
+    
+    res.json({
+      success: true,
+      data: {
+        productId: product.id,
+        productName: product.name,
+        currentMonthUsage
+      }
+    });
+  } catch (error) {
+    console.error('Error getting current month usage:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error while fetching usage data'
+    });
+  }
+};
+
+exports.getUsageStats = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { month, year } = req.query;
+    
+    const product = await Product.findOne({ id });
+    
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'Product not found'
+      });
+    }
+    
+    const usageStats = product.getUsageStats(
+      month ? parseInt(month) : null,
+      year ? parseInt(year) : null
+    );
+    
+    res.json({
+      success: true,
+      data: {
+        productId: product.id,
+        productName: product.name,
+        usageStats
+      }
+    });
+  } catch (error) {
+    console.error('Error getting usage stats:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error while fetching usage stats'
+    });
+  }
+};
+
+exports.getUsageHistoryAnalytics = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const previousMonths = parseInt(req.query.previousMonths) || 3;
+    
+    const product = await Product.findOne({ id });
+    
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'Product not found'
+      });
+    }
+    
+    const analytics = product.getUsageHistoryAnalytics(previousMonths);
+    
+    res.json({
+      success: true,
+      data: {
+        productId: product.id,
+        productName: product.name,
+        analytics
+      }
+    });
+  } catch (error) {
+    console.error('Error getting usage analytics:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error while fetching usage analytics'
+    });
+  }
+};

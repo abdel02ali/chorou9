@@ -1,0 +1,23 @@
+node_modules/
+.env
+.DS_Store
+coverage/
+.vscode/
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pids/           
+*.pid   
+*.seed  
+*.pid.lock  
+build/
+dist/
+tmp/
+temp/
+.cache/             
+.idea/  
+
+# Ignore frontend build files if any
+             

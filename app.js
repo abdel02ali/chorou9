@@ -81,6 +81,7 @@ const categoryRoutes = require('./routes/categoryRoutes');
 const departmentRoutes = require('./routes/departmentsRoutes');
 const productRoutes = require('./routes/productRoutes');
 const movementRoutes = require('./routes/movementRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 
 // Add routes
 app.use('/api/categories', categoryRoutes);
@@ -88,6 +89,7 @@ app.use('/api/departments', departmentRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/movements', movementRoutes);
 app.use('/api/dashboard', require('./routes/dashboardRoutes')); 
+app.use('/api/notifications', notificationRoutes);
 // Initialize default data (models required here after connection)
 async function initializeDefaultData() {
   try {

@@ -38,4 +38,14 @@ router.post('/add-quantities', productController.addProductQuantities);
 // @access  Private
 router.post('/remove-quantities', productController.removeProductQuantities);
 
+
+router.get('/:id/current-month-usage', productController.getCurrentMonthUsage);
+
+// GET /api/products/:id/usage-stats
+router.get('/:id/usage-stats', productController.getUsageStats);
+
+// GET /api/products/:id/usage-analytics
+router.get('/:id/usage-analytics', productController.getUsageHistoryAnalytics);
+
+
 module.exports = router;
