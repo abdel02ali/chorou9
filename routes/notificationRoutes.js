@@ -2,13 +2,18 @@
 const express = require('express');
 const router = express.Router();
 const Notification = require('../models/notification');
-const { v4: uuidv4 } = require('uuid');
+const crypto = require('crypto');
 const { Expo } = require('expo-server-sdk');
 
 const expo = new Expo();
 
 // Store device tokens in your database (consider moving to a proper database)
 const deviceTokens = new Set();
+
+// Use crypto instead of uuid
+function uuidv4() {
+  return crypto.randomUUID();
+}
 
 // Helper function to send push notifications to all devices
 const sendPushToAllDevices = async (notificationData) => {
@@ -102,7 +107,7 @@ router.post('/', async (req, res) => {
     console.log('📨 Creating notification:', req.body);
     
     const notificationData = {
-      id: uuidv4(),
+      id: uuidv4(), // Using crypto instead of uuid
       type: req.body.type,
       title: req.body.title,
       body: req.body.body,
