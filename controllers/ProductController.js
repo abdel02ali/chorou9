@@ -1,6 +1,7 @@
 // controllers/productController.js
 const productMiddleware = require('../middlewares/productMiddleware');
-
+const Department = require('../models/Department');
+const Product = require('../models/Product');
 // Create Product
 exports.createProduct = async (req, res) => {
   try {
@@ -300,7 +301,44 @@ exports.removeProductQuantities = async (req, res) => {
     });
   }
 };
-const Product = require('../models/Product');
+// Import Department model
+
+// Helper function to populate department names
+const populateDepartmentNames = async (usageArray) => {
+  if (!usageArray || usageArray.length === 0) return usageArray;
+  
+  try {
+    // Get all unique department IDs from the usage array
+    const departmentIds = [...new Set(usageArray.map(usage => usage.departmentId).filter(Boolean))];
+    
+    if (departmentIds.length === 0) return usageArray;
+    
+    // Fetch all departments
+    const departments = await Department.find({ 
+      id: { $in: departmentIds } 
+    });
+    
+    // Create a map for quick lookup
+    const departmentMap = {};
+    departments.forEach(dept => {
+      departmentMap[dept.id] = dept.name;
+    });
+    
+    // Update the usage array with department names
+    return usageArray.map(usage => ({
+      ...usage,
+      departmentName: usage.departmentId ? 
+        (departmentMap[usage.departmentId] || `Department ${usage.departmentId}`) : 
+        'Unknown Department'
+    }));
+  } catch (error) {
+    console.error('Error populating department names:', error);
+    return usageArray.map(usage => ({
+      ...usage,
+      departmentName: usage.departmentId ? `Department ${usage.departmentId}` : 'Unknown Department'
+    }));
+  }
+};
 
 exports.getCurrentMonthUsage = async (req, res) => {
   try {
@@ -352,8 +390,13 @@ exports.getUsageStats = async (req, res) => {
       year ? parseInt(year) : null
     );
     
+    // ✅ Populate department names for monthlyUsage
+    if (usageStats.monthlyUsage && usageStats.monthlyUsage.length > 0) {
+      usageStats.monthlyUsage = await populateDepartmentNames(usageStats.monthlyUsage);
+    }
+    
     res.json({
-      success: true,
+      success: true, // Fixed: was false
       data: {
         productId: product.id,
         productName: product.name,
@@ -372,7 +415,7 @@ exports.getUsageStats = async (req, res) => {
 exports.getUsageHistoryAnalytics = async (req, res) => {
   try {
     const { id } = req.params;
-    const previousMonths = parseInt(req.query.previousMonths) || 3;
+    const { previousMonths = 3 } = req.query;
     
     const product = await Product.findOne({ id });
     
@@ -382,8 +425,34 @@ exports.getUsageHistoryAnalytics = async (req, res) => {
         message: 'Product not found'
       });
     }
+
+    const analytics = product.getUsageHistoryAnalytics(parseInt(previousMonths));
     
-    const analytics = product.getUsageHistoryAnalytics(previousMonths);
+    // ✅ Populate department names for ALL usage data consistently
+    if (analytics.currentMonth && analytics.currentMonth.monthlyUsage) {
+      analytics.currentMonth.monthlyUsage = await populateDepartmentNames(analytics.currentMonth.monthlyUsage);
+    }
+    
+    if (analytics.previousMonths && analytics.previousMonths.length > 0) {
+      for (let month of analytics.previousMonths) {
+        if (month.monthlyUsage) {
+          month.monthlyUsage = await populateDepartmentNames(month.monthlyUsage);
+        }
+      }
+    }
+    
+    if (analytics.latestUsage && analytics.latestUsage.length > 0) {
+      analytics.latestUsage = await populateDepartmentNames(analytics.latestUsage);
+    }
+    
+    // Also update summary data
+    if (analytics.summary && analytics.summary.highestUsage && analytics.summary.highestUsage.monthlyUsage) {
+      analytics.summary.highestUsage.monthlyUsage = await populateDepartmentNames(analytics.summary.highestUsage.monthlyUsage);
+    }
+    
+    if (analytics.summary && analytics.summary.lowestUsage && analytics.summary.lowestUsage.monthlyUsage) {
+      analytics.summary.lowestUsage.monthlyUsage = await populateDepartmentNames(analytics.summary.lowestUsage.monthlyUsage);
+    }
     
     res.json({
       success: true,

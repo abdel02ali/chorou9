@@ -20,11 +20,13 @@ const usageHistorySchema = new mongoose.Schema({
   usedBy: String,
   departmentId: {
     type: String
+  },
+  departmentName: {
+    type: String
   }
 });
 
 const productSchema = new mongoose.Schema({
-  // ... (keep all your existing schema fields exactly as they are)
   // Custom ID field with unique index
   id: {
     type: String,
@@ -159,7 +161,7 @@ productSchema.statics.findByCriteria = function(criteria = {}) {
 };
 
 // ============================================================================
-// NEW: SEPARATED USAGE FUNCTIONS
+// USAGE FUNCTIONS
 // ============================================================================
 
 // 1. Simple function - just returns total usage for current month (number only)
@@ -168,9 +170,9 @@ productSchema.methods.getCurrentMonthUsage = function() {
   const currentMonth = now.getMonth() + 1;
   const currentYear = now.getFullYear();
   
-  // Calculate first and last day of the month
+  // Calculate first and last day of the month (including the last day)
   const firstDay = new Date(currentYear, currentMonth - 1, 1);
-  const lastDay = new Date(currentYear, currentMonth, 0);
+  const lastDay = new Date(currentYear, currentMonth, 0, 23, 59, 59, 999);
   
   // Filter usage history for current month
   const monthlyUsage = this.usageHistory.filter(usage => {
@@ -184,24 +186,37 @@ productSchema.methods.getCurrentMonthUsage = function() {
 };
 
 // 2. Get detailed usage stats for a specific month
+// 2. Get detailed usage stats for a specific month
 productSchema.methods.getUsageStats = function(month = null, year = null) {
   // Use current month/year if not specified
   const now = new Date();
   const targetMonth = month !== null ? month : now.getMonth() + 1;
   const targetYear = year !== null ? year : now.getFullYear();
   
-  // Calculate first and last day of the month
+  // Calculate first and last day of the month (including the last day)
   const firstDay = new Date(targetYear, targetMonth - 1, 1);
-  const lastDay = new Date(targetYear, targetMonth, 0);
+  const lastDay = new Date(targetYear, targetMonth, 0, 23, 59, 59, 999);
   
   // Filter usage history for the specified month
-  const monthlyUsage = this.usageHistory.filter(usage => {
+  const monthlyUsageRaw = this.usageHistory.filter(usage => {
     const usageDate = new Date(usage.date);
     return usageDate >= firstDay && usageDate <= lastDay;
   });
   
+  // ✅ Return both departmentId and departmentName for consistent controller population
+  const monthlyUsage = monthlyUsageRaw.map(usage => ({
+    date: usage.date,
+    quantityUsed: usage.quantityUsed,
+    movementId: usage.movementId,
+    notes: usage.notes,
+    usedBy: usage.usedBy,
+    departmentId: usage.departmentId, // Include departmentId for controller population
+    departmentName: usage.departmentName || 
+                   (usage.departmentId ? `Department ${usage.departmentId}` : 'Unknown Department')
+  }));
+  
   // Calculate statistics
-  const totalUsed = monthlyUsage.reduce((sum, usage) => sum + usage.quantityUsed, 0);
+  const totalUsed = monthlyUsageRaw.reduce((sum, usage) => sum + usage.quantityUsed, 0);
   const daysInMonth = lastDay.getDate();
   const averageDailyUsage = totalUsed / daysInMonth;
   
@@ -216,32 +231,70 @@ productSchema.methods.getUsageStats = function(month = null, year = null) {
     averageDailyUsage,
     usageCount: monthlyUsage.length,
     estimatedDaysRemaining: averageDailyUsage > 0 ? Math.floor(this.quantity / averageDailyUsage) : Infinity,
-    monthlyUsage // Include the actual usage records
+    monthlyUsage
   };
 };
 
 // 3. Comprehensive function for usage history screen with comparisons
 productSchema.methods.getUsageHistoryAnalytics = function(previousMonthsCount = 3) {
   const now = new Date();
+  
+  // Find the first usage date to handle new products
+  let firstUsageDate = null;
+  if (this.usageHistory.length > 0) {
+    firstUsageDate = this.usageHistory.reduce((earliest, usage) => {
+      const usageDate = new Date(usage.date);
+      return usageDate < earliest ? usageDate : earliest;
+    }, new Date(this.usageHistory[0].date));
+  }
+  
   const currentMonth = now.getMonth() + 1;
   const currentYear = now.getFullYear();
   
   // Get current month detailed stats
   const currentMonthStats = this.getUsageStats(currentMonth, currentYear);
   
-  // Get previous months detailed stats
+  // Get previous months detailed stats - only from first usage month onwards
   const previousMonths = [];
   
-  for (let i = 1; i <= previousMonthsCount; i++) {
-    const prevDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const prevMonth = prevDate.getMonth() + 1;
-    const prevYear = prevDate.getFullYear();
+  if (firstUsageDate) {
+    const firstUsageMonth = firstUsageDate.getMonth() + 1;
+    const firstUsageYear = firstUsageDate.getFullYear();
     
-    const prevMonthStats = this.getUsageStats(prevMonth, prevYear);
-    previousMonths.push(prevMonthStats);
+    for (let i = 1; i <= previousMonthsCount; i++) {
+      const prevDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const prevMonth = prevDate.getMonth() + 1;
+      const prevYear = prevDate.getFullYear();
+      
+      // Stop if we go before the first usage month
+      if (prevYear < firstUsageYear || (prevYear === firstUsageYear && prevMonth < firstUsageMonth)) {
+        break;
+      }
+      
+      const prevMonthStats = this.getUsageStats(prevMonth, prevYear);
+      
+      // Only include months that have usage data
+      if (prevMonthStats.totalUsed > 0) {
+        previousMonths.push(prevMonthStats);
+      }
+    }
   }
   
-  // Calculate comparison metrics
+  // Get latest usage records across all time (for the latest movements section)
+  const allUsageHistory = [...this.usageHistory]
+    .sort((a, b) => new Date(b.date) - new Date(a.date)) // Sort by date descending (newest first)
+    .slice(0, 50) // Limit to 50 most recent records
+    .map(usage => ({
+      date: usage.date,
+      quantityUsed: usage.quantityUsed,
+      movementId: usage.movementId,
+      notes: usage.notes,
+      usedBy: usage.usedBy,
+      departmentId: usage.departmentId,
+      departmentName: usage.departmentName || `Department ${usage.departmentId}` // Fallback
+    }));
+  
+  // Calculate comparison metrics - only compare with months that have data
   const comparisons = previousMonths.map(prevMonth => {
     const usageChange = prevMonth.totalUsed > 0 
       ? ((currentMonthStats.totalUsed - prevMonth.totalUsed) / prevMonth.totalUsed) * 100 
@@ -251,70 +304,115 @@ productSchema.methods.getUsageHistoryAnalytics = function(previousMonthsCount = 
       comparedTo: prevMonth.period,
       usageChange: Math.round(usageChange * 10) / 10,
       trend: usageChange > 10 ? 'significant_increase' : 
-             usageChange > 0 ? 'slight_increase' :
+             usageChange > 0 ? 'increase' :
              usageChange < -10 ? 'significant_decrease' :
-             usageChange < 0 ? 'slight_decrease' : 'stable',
+             usageChange < 0 ? 'decrease' : 'stable',
       currentMonthTotal: currentMonthStats.totalUsed,
       comparedMonthTotal: prevMonth.totalUsed,
       absoluteChange: currentMonthStats.totalUsed - prevMonth.totalUsed
     };
   });
   
+  // Calculate summary using only months with actual data
+  const allMonthsWithData = [currentMonthStats, ...previousMonths].filter(month => month.totalUsed > 0);
+  const totalMonthsWithData = allMonthsWithData.length;
+  
+  // Calculate days of data available for new products
+  let daysWithData = 0;
+  let firstDataDate = null;
+  
+  if (this.usageHistory.length > 0) {
+    firstDataDate = this.usageHistory.reduce((earliest, usage) => {
+      const usageDate = new Date(usage.date);
+      return usageDate < earliest ? usageDate : earliest;
+    }, new Date(this.usageHistory[0].date));
+    
+    const today = new Date();
+    const timeDiff = today.getTime() - firstDataDate.getTime();
+    daysWithData = Math.ceil(timeDiff / (1000 * 3600 * 24));
+  }
+  
   return {
     currentMonth: currentMonthStats,
     previousMonths: previousMonths,
     comparisons: comparisons,
+    latestUsage: allUsageHistory.slice(0, 10), // Top 10 latest records
     
     // Summary for quick overview
     summary: {
-      totalMonthsAnalyzed: previousMonthsCount + 1,
-      averageMonthlyUsage: (currentMonthStats.totalUsed + previousMonths.reduce((sum, month) => sum + month.totalUsed, 0)) / (previousMonthsCount + 1),
-      highestUsage: [currentMonthStats, ...previousMonths].reduce((max, month) => 
-        month.totalUsed > max.totalUsed ? month : max, currentMonthStats),
-      lowestUsage: [currentMonthStats, ...previousMonths].reduce((min, month) => 
-        month.totalUsed < min.totalUsed ? month : min, currentMonthStats),
+      totalMonthsAnalyzed: totalMonthsWithData,
+      averageMonthlyUsage: totalMonthsWithData > 0 
+        ? allMonthsWithData.reduce((sum, month) => sum + month.totalUsed, 0) / totalMonthsWithData
+        : 0,
+      highestUsage: totalMonthsWithData > 0 
+        ? allMonthsWithData.reduce((max, month) => month.totalUsed > max.totalUsed ? month : max, allMonthsWithData[0])
+        : { period: 'No data', totalUsed: 0 },
+      lowestUsage: totalMonthsWithData > 0 
+        ? allMonthsWithData.reduce((min, month) => month.totalUsed < min.totalUsed ? month : min, allMonthsWithData[0])
+        : { period: 'No data', totalUsed: 0 },
       overallTrend: comparisons.length > 0 ? comparisons[0].trend : 'insufficient_data',
       currentStock: this.quantity,
-      estimatedMonthsRemaining: (currentMonthStats.totalUsed + previousMonths.reduce((sum, month) => sum + month.totalUsed, 0)) / (previousMonthsCount + 1) > 0 
-        ? Math.floor(this.quantity / ((currentMonthStats.totalUsed + previousMonths.reduce((sum, month) => sum + month.totalUsed, 0)) / (previousMonthsCount + 1)))
-        : Infinity
+      estimatedMonthsRemaining: totalMonthsWithData > 0 
+        ? (allMonthsWithData.reduce((sum, month) => sum + month.totalUsed, 0) / totalMonthsWithData) > 0 
+          ? Math.floor(this.quantity / (allMonthsWithData.reduce((sum, month) => sum + month.totalUsed, 0) / totalMonthsWithData))
+          : Infinity
+        : Infinity,
+      // Additional info for new products
+      dataAvailability: {
+        hasData: this.usageHistory.length > 0,
+        totalUsageRecords: this.usageHistory.length,
+        firstUsageDate: firstDataDate,
+        daysWithData: daysWithData,
+        isNewProduct: daysWithData < 30 // Considered new if less than 30 days of data
+      }
     }
   };
 };
 
 // ============================================================================
-// KEEP ALL YOUR EXISTING METHODS (unchanged)
+// EXISTING METHODS
 // ============================================================================
 
 // Instance method to add usage history (FOR DISTRIBUTION)
-productSchema.methods.addUsage = function(quantityUsed, movementId, departmentId, notes = '', usedBy = 'System') {
-  // Validate inputs
+productSchema.methods.addUsage = function(
+  quantityUsed,
+  movementId,
+  departmentId,
+  departmentName, // Make this required
+  notes = '',
+  usedBy = 'System'
+) {
   if (quantityUsed <= 0) {
     throw new Error('Quantity used must be greater than 0');
   }
-  
+
   if (this.quantity < quantityUsed) {
     throw new Error(`Insufficient stock for ${this.name}. Available: ${this.quantity}, Requested: ${quantityUsed}`);
   }
-  
+
   if (!movementId) {
     throw new Error('Movement ID is required');
   }
-  
+
+  if (!departmentName) {
+    throw new Error('Department name is required');
+  }
+
   const usageRecord = {
     date: new Date(),
     quantityUsed,
     movementId,
     notes,
     usedBy,
-    departmentId: departmentId
+    departmentId,
+    departmentName // Ensure this is stored
   };
-  
+
   this.usageHistory.push(usageRecord);
   this.totalUsed += quantityUsed;
   this.lastUsed = new Date();
   this.quantity = Math.max(0, this.quantity - quantityUsed);
-  
+
   return this.save();
 };
 
@@ -351,7 +449,8 @@ productSchema.methods.updateStock = function(newQuantity, movementId, notes = ''
       quantityUsed: Math.abs(quantityChange),
       movementId,
       notes: notes || 'Stock adjustment',
-      usedBy: adjustedBy
+      usedBy: adjustedBy,
+      departmentName: 'System Adjustment' // Add department name for adjustments
     };
     
     this.usageHistory.push(usageRecord);

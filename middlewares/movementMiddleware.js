@@ -5,10 +5,9 @@ const IDGenerator = require('../utils/idGenerators');
 const mongoose = require('mongoose');
 
 // Update valid movement types to match frontend
-const validMovementTypes = ['stock_in', 'distribution']; // Changed from 'stock_out' to 'distribution'
+const validMovementTypes = ['stock_in', 'distribution'];
 
 // Validation schemas
-// Update the validateMovementData function
 const validateMovementData = (data) => {
   const requiredFields = ['type', 'stockManager', 'products'];
   const missingFields = requiredFields.filter(field => !data[field]);
@@ -25,7 +24,6 @@ const validateMovementData = (data) => {
     throw new Error('Stock manager name is required');
   }
   
-  const validMovementTypes = ['stock_in', 'distribution'];
   if (!validMovementTypes.includes(data.type)) {
     throw new Error(`Invalid movement type. Must be one of: ${validMovementTypes.join(', ')}`);
   }
@@ -41,11 +39,11 @@ const validateMovementData = (data) => {
   // Validate department - handle both string and object formats
   if (data.type === 'distribution' && data.department) {
     if (typeof data.department === 'object') {
-      if (!data.department.id) {
-        throw new Error('Department object must contain an id property');
+      if (!data.department.id && !data.department.name) {
+        throw new Error('Department object must contain id or name property');
       }
     } else if (typeof data.department !== 'string') {
-      throw new Error('Department must be a string or object with id and name properties');
+      throw new Error('Department must be a string or object with id/name properties');
     }
   }
   
@@ -60,7 +58,8 @@ const validateMovementData = (data) => {
     }
   });
 };
-// Create Stock Movement - UPDATED
+
+// Create Stock Movement - FIXED
 exports.createStockMovement = async (movementData) => {
   const session = await mongoose.startSession();
   
@@ -70,18 +69,21 @@ exports.createStockMovement = async (movementData) => {
     // Validate input data
     validateMovementData(movementData);
 
-    // Extract department data
-    let departmentId = movementData.department;
+    // Extract department data - FIXED: Handle both formats properly
+    let departmentId = '';
     let departmentName = '';
     
-    if (movementData.department && typeof movementData.department === 'object') {
-      departmentId = movementData.department.id;
-      departmentName = movementData.department.name || '';
-      console.log(`📋 Extracted department: ID=${departmentId}, Name=${departmentName}`);
-    } else if (movementData.department) {
-      departmentId = movementData.department;
-      console.log(`📋 Department as string: ${departmentId}`);
+    if (movementData.department) {
+      if (typeof movementData.department === 'object') {
+        departmentId = movementData.department.id || movementData.department.name || '';
+        departmentName = movementData.department.name || movementData.department.id || '';
+      } else {
+        departmentId = movementData.department;
+        departmentName = movementData.department;
+      }
     }
+
+    console.log(`📋 Department data - ID: ${departmentId}, Name: ${departmentName}`);
 
     // Start transaction
     session.startTransaction();
@@ -169,12 +171,13 @@ exports.createStockMovement = async (movementData) => {
           movementData.stockManager
         );
       } else if (movementData.type === "distribution") {
-        // Use addUsage for distribution - it handles stock reduction and usage tracking
+        // Use addUsage for distribution - FIXED: Pass department name properly
         await product.addUsage(
           productMov.quantity,
           movementId,
-          departmentId,
-          movementData.notes,
+          departmentName, // Pass the department name
+          departmentId,   // Pass the department ID
+          movementData.notes || '',
           movementData.stockManager
         );
       }
@@ -186,7 +189,7 @@ exports.createStockMovement = async (movementData) => {
       timestamp.getMonth() + 1
     ).padStart(2, "0")}/${timestamp.getFullYear()}`;
 
-    // 🧾 Create movement document
+    // 🧾 Create movement document - FIXED: Store department properly
     const movement = new Movement({
       id: movementId,
       movementId: movementId,
@@ -235,31 +238,36 @@ exports.createStockMovement = async (movementData) => {
     session.endSession();
   }
 };
-// Helper function for success messages - UPDATED
+
+// Helper function for success messages
 function getSuccessMessage(type) {
   const messages = {
     stock_in: "Stock added successfully",
-    distribution: "Stock distributed successfully", // Changed from stock_out
+    distribution: "Stock distributed successfully",
     transfer: "Stock transferred successfully",
     adjustment: "Stock adjusted successfully"
   };
   return messages[type] || "Movement created successfully";
 }
 
-// Get All Movements with Filters - UPDATED
+// Get All Movements with Filters - FIXED department query
 exports.getAllMovements = async (filters = {}) => {
   try {
     console.log('📊 Middleware: Getting all movements with filters:', filters);
     
     let query = Movement.find();
     
-    // Apply filters - UPDATED department field
+    // Apply filters - FIXED: Proper department query
     if (filters.type && filters.type !== 'all') {
       query = query.where('type').equals(filters.type);
     }
     
-    if (filters.department && filters.department !== 'all') { // Changed from departmentId
-      query = query.where('department').equals(filters.department);
+    if (filters.department && filters.department !== 'all') {
+      // Query both department.id and department.name fields
+      query = query.or([
+        { 'department.id': filters.department },
+        { 'department.name': filters.department }
+      ]);
     }
     
     // Date filters
@@ -287,25 +295,28 @@ exports.getAllMovements = async (filters = {}) => {
       .exec();
 
     // Get total count for pagination
-    const totalQuery = Movement.find();
+    let totalQuery = Movement.find();
     
     if (filters.type && filters.type !== 'all') {
-      totalQuery.where('type').equals(filters.type);
+      totalQuery = totalQuery.where('type').equals(filters.type);
     }
     
-    if (filters.department && filters.department !== 'all') { // Changed from departmentId
-      totalQuery.where('department').equals(filters.department);
+    if (filters.department && filters.department !== 'all') {
+      totalQuery = totalQuery.or([
+        { 'department.id': filters.department },
+        { 'department.name': filters.department }
+      ]);
     }
     
     if (filters.startDate) {
       const start = new Date(filters.startDate);
-      totalQuery.where('timestamp').gte(start);
+      totalQuery = totalQuery.where('timestamp').gte(start);
     }
 
     if (filters.endDate) {
       const end = new Date(filters.endDate);
       end.setHours(23, 59, 59, 999);
-      totalQuery.where('timestamp').lte(end);
+      totalQuery = totalQuery.where('timestamp').lte(end);
     }
     
     const total = await totalQuery.countDocuments();
@@ -341,7 +352,7 @@ exports.getAllMovements = async (filters = {}) => {
   }
 };
 
-// Get Movement by ID - NO CHANGES NEEDED
+// Get Movement by ID
 exports.getMovementById = async (id) => {
   try {
     const movement = await Movement.findOne({ $or: [{ id: id }, { movementId: id }] });
@@ -366,15 +377,21 @@ exports.getMovementById = async (id) => {
   }
 };
 
-// Get Movements by Department - UPDATED
+// Get Movements by Department - FIXED department query
 exports.getMovementsByDepartment = async (departmentId) => {
   try {
     console.log('🔍 Middleware: Getting movements for department:', departmentId);
     
-    const movements = await Movement.find({ department: departmentId }) // Changed from departmentId
-      .sort({ timestamp: -1 })
-      .limit(50)
-      .exec();
+    // FIXED: Query both department.id and department.name
+    const movements = await Movement.find({
+      $or: [
+        { 'department.id': departmentId },
+        { 'department.name': departmentId }
+      ]
+    })
+    .sort({ timestamp: -1 })
+    .limit(50)
+    .exec();
     
     if (!movements || movements.length === 0) {
       return {
@@ -395,7 +412,7 @@ exports.getMovementsByDepartment = async (departmentId) => {
     
     movements.forEach(movement => {
       // Count distributions and products (distribution movements)
-      if (movement.type === 'distribution') { // Changed from stock_out
+      if (movement.type === 'distribution') {
         totalDistributions++;
         totalProductsDistributed += movement.totalItems || 0;
         
@@ -442,7 +459,7 @@ exports.getMovementsByDepartment = async (departmentId) => {
   }
 };
 
-// Get Movement Statistics - UPDATED
+// Get Movement Statistics - FIXED department breakdown
 exports.getMovementStatistics = async (period = 'month') => {
   try {
     const now = new Date();
@@ -477,11 +494,11 @@ exports.getMovementStatistics = async (period = 'month') => {
         data: {
           totalMovements: 0,
           stockInCount: 0,
-          distributionCount: 0, // Changed from stockOutCount
+          distributionCount: 0,
           transferCount: 0,
           adjustmentCount: 0,
           totalStockIn: 0,
-          totalDistribution: 0, // Changed from totalStockOut
+          totalDistribution: 0,
           totalValue: 0,
           departmentBreakdown: [],
           topProducts: []
@@ -492,13 +509,13 @@ exports.getMovementStatistics = async (period = 'month') => {
     const statistics = {
       totalMovements: movements.length,
       stockInCount: movements.filter(m => m.type === 'stock_in').length,
-      distributionCount: movements.filter(m => m.type === 'distribution').length, // Changed
+      distributionCount: movements.filter(m => m.type === 'distribution').length,
       transferCount: movements.filter(m => m.type === 'transfer').length,
       adjustmentCount: movements.filter(m => m.type === 'adjustment').length,
       totalStockIn: movements
         .filter(m => m.type === 'stock_in')
         .reduce((sum, m) => sum + (m.totalItems || 0), 0),
-      totalDistribution: movements // Changed from totalStockOut
+      totalDistribution: movements
         .filter(m => m.type === 'distribution')
         .reduce((sum, m) => sum + (m.totalItems || 0), 0),
       totalValue: movements
@@ -508,13 +525,14 @@ exports.getMovementStatistics = async (period = 'month') => {
       topProducts: {}
     };
 
-    // Calculate department breakdown for distribution movements
+    // Calculate department breakdown for distribution movements - FIXED
     movements.forEach(movement => {
-      if (movement.type === 'distribution' && movement.department) { // Changed
-        if (!statistics.departmentBreakdown[movement.department]) {
-          statistics.departmentBreakdown[movement.department] = 0;
+      if (movement.type === 'distribution' && movement.department) {
+        const deptKey = movement.department.name || movement.department.id || 'Unknown';
+        if (!statistics.departmentBreakdown[deptKey]) {
+          statistics.departmentBreakdown[deptKey] = 0;
         }
-        statistics.departmentBreakdown[movement.department] += movement.totalItems || 0;
+        statistics.departmentBreakdown[deptKey] += movement.totalItems || 0;
       }
     });
 
@@ -537,7 +555,7 @@ exports.getMovementStatistics = async (period = 'month') => {
 
     // Convert to arrays and sort
     statistics.departmentBreakdown = Object.entries(statistics.departmentBreakdown)
-      .map(([department, quantity]) => ({ department, quantity })) // Changed key name
+      .map(([department, quantity]) => ({ department, quantity }))
       .sort((a, b) => b.quantity - a.quantity);
 
     statistics.topProducts = Object.values(statistics.topProducts)
@@ -560,12 +578,11 @@ exports.getMovementStatistics = async (period = 'month') => {
   }
 };
 
-// Delete Movement - UPDATED stock restoration logic
+// Delete Movement - NO CHANGES NEEDED
 exports.deleteMovement = async (id) => {
   try {
     console.log("🗑️ Middleware: Starting movement deletion for ID:", id);
 
-    // Get the movement document
     const movement = await Movement.findOne({ $or: [{ id: id }, { movementId: id }] });
     
     if (!movement) {
@@ -600,7 +617,7 @@ exports.deleteMovement = async (id) => {
     session.startTransaction();
 
     try {
-      // Restore stock levels based on movement type - UPDATED LOGIC
+      // Restore stock levels based on movement type
       for (const productMov of movement.products) {
         const product = await Product.findOne({ id: productMov.productId }).session(session);
         
@@ -609,10 +626,8 @@ exports.deleteMovement = async (id) => {
         }
 
         if (movement.type === "stock_in") {
-          // For stock_in reversal: subtract the added quantity
           product.quantity = Math.max(0, product.quantity - productMov.quantity);
-        } else if (movement.type === "distribution") { // Changed from stock_out
-          // For distribution reversal: add back the distributed quantity
+        } else if (movement.type === "distribution") {
           product.quantity = product.quantity + productMov.quantity;
         }
         
@@ -656,7 +671,7 @@ exports.deleteMovement = async (id) => {
   }
 };
 
-// Check if Movement is Deletable - NO CHANGES NEEDED
+// Check if Movement is Deletable
 exports.checkMovementDeletable = async (id) => {
   try {
     const movement = await Movement.findOne({ $or: [{ id: id }, { movementId: id }] });
@@ -698,7 +713,7 @@ exports.checkMovementDeletable = async (id) => {
   }
 };
 
-// NEW: Get recent movements for dashboard
+// Get recent movements for dashboard
 exports.getRecentMovements = async (limit = 10) => {
   try {
     const movements = await Movement.find()

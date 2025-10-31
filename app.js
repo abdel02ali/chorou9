@@ -90,6 +90,7 @@ app.use('/api/products', productRoutes);
 app.use('/api/movements', movementRoutes);
 app.use('/api/dashboard', require('./routes/dashboardRoutes')); 
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/reports/', require('./routes/report'));
 // Initialize default data (models required here after connection)
 async function initializeDefaultData() {
   try {

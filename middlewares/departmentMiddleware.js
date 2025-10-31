@@ -1,6 +1,8 @@
 // middleware/departmentMiddleware.js
 const Department = require('../models/Department');
 const IDGenerator = require('../utils/idGenerators');
+const Product = require('../models/Product');
+const Movement = require('../models/Movement');
 
 // Validation schemas
 const validateDepartmentData = (data) => {
@@ -54,7 +56,8 @@ exports.getDepartments = async (filters = {}) => {
 // Get Department by ID
 exports.getDepartmentById = async (id) => {
   try {
-    const department = await Department.findOne({ $or: [{ id: id }, { _id: id }] });
+    // ✅ FIX: Only search by custom id field, not _id
+    const department = await Department.findOne({ id: id });
     
     if (!department) {
       return {
@@ -133,7 +136,8 @@ exports.updateDepartment = async (id, updateData) => {
   try {
     console.log("🔄 Middleware: Updating department:", id);
 
-    const department = await Department.findOne({ $or: [{ id: id }, { _id: id }] });
+    // ✅ FIX: Only search by custom id field, not _id
+    const department = await Department.findOne({ id: id });
     
     if (!department) {
       return {
@@ -146,7 +150,7 @@ exports.updateDepartment = async (id, updateData) => {
     if (updateData.name && updateData.name !== department.name) {
       const existingDepartment = await Department.findOne({ 
         name: updateData.name.trim(),
-        _id: { $ne: department._id } // Exclude current department
+        id: { $ne: id } // Exclude current department by custom id
       });
 
       if (existingDepartment) {
@@ -193,7 +197,6 @@ exports.deleteDepartment = async (id) => {
     console.log("🗑️ Middleware: Deleting department:", id);
 
     // Check if department is used by any products
-    const Product = require('../models/Product');
     const productsCount = await Product.countDocuments({
       departmentId: id
     });
@@ -203,7 +206,6 @@ exports.deleteDepartment = async (id) => {
     }
 
     // Check if department is used by any movements
-    const Movement = require('../models/Movement');
     const movementsCount = await Movement.countDocuments({
       departmentId: id
     });
@@ -212,7 +214,8 @@ exports.deleteDepartment = async (id) => {
       throw new Error('Cannot delete department. It is being used in stock movements.');
     }
 
-    const department = await Department.findOneAndDelete({ $or: [{ id: id }, { _id: id }] });
+    // ✅ FIX: Only search by custom id field, not _id
+    const department = await Department.findOneAndDelete({ id: id });
     
     if (!department) {
       return {
@@ -221,11 +224,11 @@ exports.deleteDepartment = async (id) => {
       };
     }
 
-    console.log("✅ Department deleted successfully:", id);
+    console.log("✅ Department deleted successfully:", department.name);
 
     return {
       success: true,
-      message: 'Department deleted successfully'
+      message: `Department "${department.name}" deleted successfully`
     };
 
   } catch (error) {
@@ -246,7 +249,6 @@ exports.getDepartmentStats = async () => {
     const activeDepartments = await Department.countDocuments({ isActive: true });
     
     // Get department usage from movements
-    const Movement = require('../models/Movement');
     const movements = await Movement.find({ type: 'stock_out' });
     
     const departmentUsage = {};

@@ -109,11 +109,14 @@ exports.createCategory = async (categoryData) => {
 };
 
 // Update Category
+// middleware/categoryMiddleware.js
+
 exports.updateCategory = async (id, updateData) => {
   try {
     console.log("🔄 Middleware: Updating category:", id);
 
-    const category = await Category.findOne({ $or: [{ id: id }, { _id: id }] });
+    // ✅ FIX: Only search by custom id field, not _id
+    const category = await Category.findOne({ id: id });
     
     if (!category) {
       return {
@@ -126,7 +129,7 @@ exports.updateCategory = async (id, updateData) => {
     if (updateData.name && updateData.name !== category.name) {
       const existingCategory = await Category.findOne({ 
         name: updateData.name.trim(),
-        _id: { $ne: category._id } // Exclude current category
+        id: { $ne: id } // ✅ FIX: Exclude current category by custom id
       });
 
       if (existingCategory) {
@@ -185,7 +188,8 @@ exports.deleteCategory = async (id) => {
       throw new Error('Cannot delete category that is assigned to products');
     }
 
-    const category = await Category.findOneAndDelete({ $or: [{ id: id }, { _id: id }] });
+    // ✅ FIX: Only search by custom id field, not _id
+    const category = await Category.findOneAndDelete({ id: id });
     
     if (!category) {
       return {
@@ -194,11 +198,11 @@ exports.deleteCategory = async (id) => {
       };
     }
 
-    console.log("✅ Category deleted successfully:", id);
+    console.log("✅ Category deleted successfully:", category.name);
 
     return {
       success: true,
-      message: 'Category deleted successfully'
+      message: `Category "${category.name}" deleted successfully`
     };
 
   } catch (error) {
