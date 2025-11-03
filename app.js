@@ -109,51 +109,6 @@ async function initializeDefaultData() {
   }
 }
 
-async function initializeDefaultCategories(Category) {
-  const defaultCategories = [
-    { id: 'CAT000001', name: 'Bakery products', type: 'default', color: '#f59e0b', icon: '🍞' },
-    { id: 'CAT000002', name: 'Dairy', type: 'default', color: '#60a5fa', icon: '🥛' },
-    { id: 'CAT000003', name: 'Produce', type: 'default', color: '#22c55e', icon: '🥦' },
-    { id: 'CAT000004', name: 'Meat', type: 'default', color: '#ef4444', icon: '🥩' },
-    { id: 'CAT000005', name: 'Beverages', type: 'default', color: '#8b5cf6', icon: '🥤' },
-    { id: 'CAT000006', name: 'Dry Goods', type: 'default', color: '#d946ef', icon: '🫘' },
-    { id: 'CAT000007', name: 'Frozen', type: 'default', color: '#0ea5e9', icon: '❄️' }
-  ];
-
-  for (const categoryData of defaultCategories) {
-    try {
-      const existingCategory = await Category.findOne({ id: categoryData.id });
-      if (!existingCategory) {
-        const category = new Category(categoryData);
-        await category.save();
-        console.log(`✅ Created default category: ${categoryData.name}`);
-      }
-    } catch (error) {
-      console.error(`❌ Error creating category ${categoryData.name}:`, error.message);
-    }
-  }
-}
-
-async function initializeDefaultDepartment(Department) {
-  const defaultDept = {
-    id: 'DEPT000001',
-    name: 'Main Department',
-    description: 'Default main department',
-    icon: '🏢',
-    color: '#2563eb'
-  };
-
-  try {
-    const existingDept = await Department.findOne({ id: defaultDept.id });
-    if (!existingDept) {
-      const department = new Department(defaultDept);
-      await department.save();
-      console.log(`✅ Created default department: ${defaultDept.name}`);
-    }
-  } catch (error) {
-    console.error('❌ Error creating default department:', error.message);
-  }
-}
 
 // Health check endpoint
 app.get('/health', (req, res) => {
